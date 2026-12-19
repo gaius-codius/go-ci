@@ -15,11 +15,15 @@ failures=0
 # run_case <name> <expected substring> <unexpected substring or "">
 # Commits a base repository, applies the commands on stdin as the change, and
 # runs the script with BASE=main, or with the caller's base and allowlist
-# variables (e.g. base='' run_case ...) when set.
+# variables (e.g. base='' run_case ...) when set. With ${nested} set, the module
+# lives in that folder of the repository, and the change and the script run
+# there.
 run_case() {
   local name="$1" want="$2" unwanted="$3" out code
-  rm -rf "${work}/repo" && mkdir -p "${work}/repo/scripts" && cd "${work}/repo" || exit 1
+  local mod="${nested:-.}"
+  rm -rf "${work}/repo" && mkdir -p "${work}/repo/${mod}/scripts" && cd "${work}/repo" || exit 1
   git init -q
+  cd "${mod}" || exit 1
   printf 'package p\n\nfunc F() int {\n\treturn 1\n}\n' >p.go
   printf 'package p\n\nimport "testing"\n\nfunc TestF(t *testing.T) {\n}\n' >p_test.go
   printf 'version: "2"\nlinters:\n  enable:\n    - gosec\n' >.golangci.yml
@@ -87,6 +91,23 @@ run_case "summary escapes pipes and backticks" '| ``var s = `a\|b` //nolint`` |'
 run_case "summary escapes a pipe in the path" '| `x\|y.go:1` |' "" <<<"printf 'package p //nolint\n' >'x|y.go'"
 allowlist=./scripts/govulncheck-allow.txt run_case "allowlist with ./ is matched" "adds GO-2026-0002 to the govulncheck allowlist" \
   "none added" <<<"printf 'GO-2026-0002\n' >>scripts/govulncheck-allow.txt"
+
+# A module in a folder below the repository root: only that folder's changes
+# are read, and the warnings and the summary name files from the repository root.
+nested=srv run_case "nested module: nolint names the file from the repository root" \
+  "file=srv/p.go,line=6,title=silenced check::adds a //nolint directive" "none added" \
+  <<<"printf 'func G() int { return 2 } //nolint:unparam // reason\n' >>p.go"
+nested=srv run_case "nested module: summary names the file from the repository root" '| `srv/p.go:6` | adds a //nolint directive |' "" \
+  <<<"printf 'func G() int { return 2 } //nolint:unparam // reason\n' >>p.go"
+nested=srv run_case "nested module: lint config change is flagged" \
+  "file=srv/.golangci.yml,line=5,title=silenced check::changes the lint config (+1/-0 lines)" "none added" \
+  <<<"printf '    - wrapcheck\n' >>.golangci.yml"
+nested=srv run_case "nested module: deleted lint config is flagged" "file=srv/.golangci.yml,line=1,title=silenced check::deletes the lint config" \
+  "changes the lint config" <<<"git rm -q .golangci.yml"
+nested=srv run_case "nested module: allowlist ID is flagged" "adds GO-2026-0003 to the govulncheck allowlist" "none added" \
+  <<<"printf 'GO-2026-0003\n' >>scripts/govulncheck-allow.txt"
+nested=srv run_case "nested module: changes outside the module are not read" "none added" "::warning" \
+  <<<"mkdir ../other && printf 'package o //nolint\n' >../other/o.go"
 base='' run_case "empty BASE is a warning, exit 0" "::warning title=silenced checks::BASE is empty" "none added" <<<":"
 run_case "missing base is a warning, not none" "could not diff against main" "none added" <<<"git branch -qm main old"
 

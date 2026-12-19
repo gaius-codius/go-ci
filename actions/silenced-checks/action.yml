@@ -4,20 +4,25 @@ description: >
   //nolint, #nosec and //lint:ignore in Go files, generated-code markers in Go
   files, t.Skip in tests, changes to or deletion of the lint config
   (.golangci.yml, .yaml, .toml or .json), and new govulncheck allowlist
-  entries. Writes a job-summary table for a person to review. Needs the base
-  ref's history in the checkout.
+  entries. Writes a job-summary table for a person to review. It reads only
+  the changes in the module root (working-directory). Needs the base ref's
+  history in the checkout.
 inputs:
   base:
     description: Ref to compare with; the change is base...HEAD.
     required: true
   allowlist:
-    description: govulncheck allowlist path, relative to the repository root.
+    description: govulncheck allowlist path, relative to the module root.
     default: scripts/govulncheck-allow.txt
+  working-directory:
+    description: The module root, the folder that holds go.mod, relative to the repository root.
+    default: .
 runs:
   using: composite
   steps:
     - name: Flag checks switched off by this change
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         BASE: ${{ inputs.base }}
         ALLOWLIST: ${{ inputs.allowlist }}

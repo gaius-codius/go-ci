@@ -23,7 +23,8 @@ chmod +x "${work}/bin/golangci-lint"
     git init -q -b main &&
     git -c user.name=t -c user.email=t@t commit -q --allow-empty -m base &&
     printf 'module example.com/m\n\ngo 1.24\n' >go.mod &&
-    git add go.mod &&
+    mkdir srv && printf 'module example.com/n\n\ngo 1.24\n' >srv/go.mod &&
+    git add go.mod srv/go.mod &&
     git -c user.name=t -c user.email=t@t commit -q -m change
 ) || {
   echo "could not set up the git repository"
@@ -53,10 +54,11 @@ cognit="$(issue 'dir,x/b.go' gocognit 'cognitive complexity 31 of func `f` is hi
 failures=0
 
 # run_case <name> <want exit> <base> <expected output substring> <unexpected substring or "">
-# FAKE_JSON and FAKE_CODE come from the environment.
+# FAKE_JSON and FAKE_CODE come from the environment. With ${nested} set, the
+# script runs in that folder of the repository, which holds its own go.mod.
 run_case() {
   local name="$1" want_code="$2" base="$3" want="$4" unwanted="$5" out code
-  out="$(cd "${work}/repo" && PATH="${work}/bin:${PATH}" BASE="${base}" LINTERS=gocognit,wrapcheck "${script}" 2>&1)"
+  out="$(cd "${work}/repo/${nested:-.}" && PATH="${work}/bin:${PATH}" BASE="${base}" LINTERS=gocognit,wrapcheck "${script}" 2>&1)"
   code=$?
   if [[ ${code} -ne ${want_code} ]]; then
     echo "FAIL ${name}: exit ${code}, want ${want_code}; output:"
@@ -93,6 +95,17 @@ FAKE_JSON="panic: boom" FAKE_CODE=3 \
   run_case "tool crash fails" 1 HEAD~1 "golangci-lint failed (exit 3)" "no findings"
 FAKE_JSON='{"Issues":[' FAKE_CODE=1 \
   run_case "malformed JSON fails" 1 HEAD~1 "could not parse golangci-lint's JSON output" "no findings"
+# A module in a folder below the repository root: golangci-lint's paths are
+# relative to the module, the annotations to the repository root.
+FAKE_JSON="$(issues "${cognit}")" FAKE_CODE=1 nested=srv \
+  run_case "nested module: annotation names the file from the repository root" 1 HEAD~1 \
+  "::error file=srv/dir%2Cx/b.go,line=7,col=2,title=gocognit::" "no findings"
+nested_own="$(issue a.go wrapcheck 'error returned from external package is unwrapped: sig: func example.com/n/api.Load(path string) error')"
+FAKE_JSON="$(issues "${nested_own}")" FAKE_CODE=1 nested=srv \
+  run_case "nested module: wrapcheck on its own module is dropped" 0 HEAD~1 "ignored 1 wrapcheck findings" "::error"
+# The root module's packages are another module to the nested one.
+FAKE_JSON="$(issues "${own_func}")" FAKE_CODE=1 nested=srv \
+  run_case "nested module: wrapcheck on the root module is kept" 1 HEAD~1 "file=srv/a.go,line=7,col=2,title=wrapcheck" "ignored"
 FAKE_JSON='' FAKE_CODE=0 \
   run_case "empty output fails" 1 HEAD~1 "could not parse golangci-lint's JSON output" "no findings"
 

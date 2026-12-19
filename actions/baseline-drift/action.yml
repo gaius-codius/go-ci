@@ -2,10 +2,16 @@ name: baseline drift
 description: >
   Warns (never fails) when the project's copies of the go-ci baseline drift:
   a different set of enabled golangci-lint linters or formatters, or edited
-  copies of the shared scripts. Needs golangci-lint and jq on PATH.
+  copies of the shared scripts. It looks in the module root (working-directory).
+  Needs golangci-lint and jq on PATH.
+inputs:
+  working-directory:
+    description: The module root, the folder that holds go.mod, relative to the repository root.
+    default: .
 runs:
   using: composite
   steps:
     - name: Compare with the go-ci baseline
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: '"${GITHUB_ACTION_PATH}/drift.sh"'

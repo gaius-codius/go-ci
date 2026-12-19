@@ -79,8 +79,24 @@ jobs:
       gorelease: true
       mutation: true
 
+  # The same workflow against a module in a folder below the repository root.
+  go-workflow-nested:
+    uses: ./.github/workflows/go.yml
+    with:
+      runs-on: '["ubuntu-latest"]'
+      working-directory: nested/fixture
+      fuzz: |
+        ./lines FuzzCount
+      fuzz-time: 3s
+      mise-cache: true
+      tidy-check: true
+      timeout-minutes: 15
+      deadcode: true
+      diff-coverage: 80
+      nilaway: true
+
   actions:
-    # This commit's composite actions against the fixture module.
+    # This commit's composite actions against the fixture modules.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -123,3 +139,44 @@ jobs:
         with:
           base: origin/${{ github.base_ref }}
           linters: gocognit,nestif,wrapcheck
+
+      # The same actions against the nested fixture module. go.yml calls the
+      # actions at the last release's tag until the next release, so these
+      # steps are what tests working-directory on a pull request.
+      - name: Nested module, compare with the go-ci baseline
+        uses: ./actions/baseline-drift
+        with:
+          working-directory: nested/fixture
+
+      - name: Nested module, check for reachable vulnerabilities
+        uses: ./actions/govulncheck
+        with:
+          working-directory: nested/fixture
+
+      - name: Nested module, flag checks switched off by this pull request
+        if: github.event_name == 'pull_request'
+        uses: ./actions/silenced-checks
+        with:
+          base: origin/${{ github.base_ref }}
+          working-directory: nested/fixture
+
+      - name: Nested module, coverage profile for the diff-coverage gate
+        if: github.event_name == 'pull_request'
+        working-directory: nested/fixture
+        run: go test -coverprofile=coverage.out ./...
+
+      - name: Nested module, check coverage of changed lines
+        if: github.event_name == 'pull_request'
+        uses: ./actions/diff-coverage
+        with:
+          base: origin/${{ github.base_ref }}
+          min: 80
+          working-directory: nested/fixture
+
+      - name: Nested module, lint changed lines
+        if: github.event_name == 'pull_request'
+        uses: ./actions/changed-lines-lint
+        with:
+          base: origin/${{ github.base_ref }}
+          linters: gocognit,nestif,wrapcheck
+          working-directory: nested/fixture

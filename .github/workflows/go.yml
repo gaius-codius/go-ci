@@ -18,6 +18,10 @@ on:
         description: Runner labels as a JSON list, for example '["self-hosted","linux","x64","vigiles"]' or '["ubuntu-latest"]'.
         type: string
         required: true
+      working-directory:
+        description: The module root, the folder that holds go.mod, relative to the repository root. The module's steps run there (the dependency review still covers the whole pull request), and the other paths (build, fuzz, govulncheck-allowlist, shellcheck) are relative to it. mise.toml may be there or in a folder above it.
+        type: string
+        default: .
       build:
         description: Package to build, for example ./cmd/vigiles/. Empty builds ./... instead.
         type: string
@@ -31,7 +35,7 @@ on:
         type: string
         default: 5s
       govulncheck-allowlist:
-        description: Allowlist path, relative to the repository root.
+        description: Allowlist path, relative to the module root (working-directory).
         type: string
         default: scripts/govulncheck-allow.txt
       mise-cache:
@@ -87,6 +91,10 @@ jobs:
     name: test-vet-build
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        # Composite actions don't take this default: each is given the folder below.
+        working-directory: ${{ inputs.working-directory }}
     env:
       # mise builds go: tools from source, so install only what this run uses.
       # gopls is for editors and agents. The report-only tools install on request.
@@ -103,9 +111,36 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
 
       - name: Check inputs
+        # At the repository root: a wrong working-directory is reported here,
+        # not as a shell that can't start.
+        working-directory: .
         env:
           DEPENDENCY_REVIEW: ${{ inputs.dependency-review }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: |
+          # The value is shown only once it is known to hold nothing but these
+          # characters, so it can't write a workflow command into the log.
+          if [[ ! "${WORKING_DIRECTORY}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::working-directory is a folder below the repository root, like server or services/api, written with letters, digits, '.', '_', '-' and '/' only"
+            exit 1
+          fi
+          case "/${WORKING_DIRECTORY}/" in
+            *//* | */../* | /-*)
+              echo "::error::working-directory is a folder below the repository root, like server or services/api, got: ${WORKING_DIRECTORY}"
+              exit 1
+              ;;
+          esac
+          if [[ ! -f "${WORKING_DIRECTORY}/go.mod" ]]; then
+            echo "::error::no go.mod in working-directory ${WORKING_DIRECTORY}; set it to the module root"
+            exit 1
+          fi
+          # A symlink must not lead out of the checkout.
+          top="$(pwd -P)"
+          real="$(cd -- "${WORKING_DIRECTORY}" && pwd -P)"
+          if [[ "${real}" != "${top}" && "${real}" != "${top}"/* ]]; then
+            echo "::error::working-directory ${WORKING_DIRECTORY} leads outside the repository"
+            exit 1
+          fi
           case "${DEPENDENCY_REVIEW}" in
             auto | true | false) ;;
             *) echo "::error::dependency-review is auto, true or false, got: ${DEPENDENCY_REVIEW}"; exit 1 ;;
@@ -115,6 +150,8 @@ jobs:
         uses: jdx/mise-action@08ae2a091c038e1e05ec6f5115dc5c69d5a2a6b8 # v5.1.2
         with:
           cache: ${{ inputs.mise-cache }}
+          # mise reads mise.toml here and in every folder above it.
+          working_directory: ${{ inputs.working-directory }}
 
       - name: Check pinned Go version
         run: |
@@ -124,6 +161,8 @@ jobs:
 
       - name: Compare with the go-ci baseline
         uses: gaius-codius/go-ci/actions/baseline-drift@v2.1.1 # this release; see README "Releases"
+        with:
+          working-directory: ${{ inputs.working-directory }}
 
       - name: Flag checks switched off by this pull request
         if: github.event_name == 'pull_request'
@@ -131,6 +170,7 @@ jobs:
         with:
           base: ${{ env.BASE }}
           allowlist: ${{ inputs.govulncheck-allowlist }}
+          working-directory: ${{ inputs.working-directory }}
 
       - name: Review new dependencies
         if: >-
@@ -208,6 +248,7 @@ jobs:
         with:
           base: ${{ env.BASE }}
           min: ${{ inputs.diff-coverage }}
+          working-directory: ${{ inputs.working-directory }}
 
       - name: Fuzz untrusted-input parsers
         if: inputs.fuzz != ''
@@ -241,11 +282,13 @@ jobs:
         with:
           base: ${{ env.BASE }}
           linters: ${{ inputs.new-code-linters }}
+          working-directory: ${{ inputs.working-directory }}
 
       - name: Check for reachable vulnerabilities
         uses: gaius-codius/go-ci/actions/govulncheck@v2.1.1 # this release
         with:
           allowlist: ${{ inputs.govulncheck-allowlist }}
+          working-directory: ${{ inputs.working-directory }}
 
       - name: Build
         env:

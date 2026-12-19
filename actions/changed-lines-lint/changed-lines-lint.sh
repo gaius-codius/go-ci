@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Runs golangci-lint with only the given linters on the lines changed since the
-# merge base with BASE, and fails on any finding. Run it from the module root.
+# merge base with BASE, and fails on any finding. Run it from the module root,
+# the repository root or a folder below it; the error annotations name files
+# from the repository root.
 #   BASE     ref the change is compared with (the change is BASE...HEAD)
 #   LINTERS  comma-separated linters, e.g. gocognit,nestif,wrapcheck
 #
@@ -38,6 +40,8 @@ if ! mb="$(git merge-base "${BASE}" HEAD 2>&1)"; then
   exit 0
 fi
 
+# The module's folder from the repository root: "" at the root, else "dir/".
+prefix="$(git rev-parse --show-prefix 2>/dev/null)" || prefix=""
 module="$(awk '$1 == "module" { gsub(/"/, "", $2); print $2; exit }' go.mod 2>/dev/null)"
 if [[ -z "${module}" ]]; then
   echo "::warning title=changed lines::could not read the module path from go.mod, so wrapcheck findings on the project's own packages are not ignored."
@@ -88,7 +92,7 @@ fi
 
 n=0
 while IFS=$'\t' read -r path line col linter text; do
-  echo "::error file=$(escp "${path}"),line=${line},col=${col},title=$(escp "${linter}")::$(esc "${text}")"
+  echo "::error file=$(escp "${prefix}${path}"),line=${line},col=${col},title=$(escp "${linter}")::$(esc "${text}")"
   echo "${path}:${line}:${col}: ${text} (${linter})"
   n=$((n + 1))
 done <<<"${issues}"

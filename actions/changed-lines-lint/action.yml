@@ -4,7 +4,8 @@ description: >
   merge base with base, and fails on any finding. Ignores wrapcheck findings on
   the project's own packages and in tests, whatever the project's config says.
   Warns and passes when there is no merge base. Needs golangci-lint, git and jq
-  on PATH; run it from the module root.
+  on PATH. It runs in the module root (working-directory), and its
+  annotations name files from the repository root.
 inputs:
   base:
     description: Ref the change is compared with (the change is base...HEAD).
@@ -12,11 +13,15 @@ inputs:
   linters:
     description: Comma-separated linters to run, e.g. gocognit,nestif,wrapcheck.
     required: true
+  working-directory:
+    description: The module root, the folder that holds go.mod, relative to the repository root.
+    default: .
 runs:
   using: composite
   steps:
     - name: Lint changed lines
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         BASE: ${{ inputs.base }}
         LINTERS: ${{ inputs.linters }}
