@@ -94,7 +94,7 @@ The preset loads from `main`, not from a release.
 
 When Renovate bumps go-ci, compare `baseline/.golangci.yml` between the old and new tags and merge its changes (new linters, wrapcheck settings, exclusions) into the project's `.golangci.yml`; the project's copy doesn't update itself. The drift check warns when the enabled linters differ, the wrapcheck settings are missing, or the `PROJECT` placeholder is left in.
 
-Copy `baseline/scripts/` over the project's `scripts/` again too: `lint-packages.sh` and `govulncheck.sh` are copies, and a release may fix them (v2.1.1 makes `lint-packages.sh` work with macOS's `realpath`).
+Copy `baseline/scripts/` over the project's `scripts/` again too: `lint-packages.sh` and `govulncheck.sh` are copies, and a release may fix them (v2.1.1 makes `lint-packages.sh` work with macOS's `realpath`; v2.2.0 makes it work in a module below the repository root).
 
 ## Releases
 
