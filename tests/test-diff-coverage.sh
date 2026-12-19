@@ -17,12 +17,16 @@ failures=0
 # Commits a base module, applies the commands on stdin as the change, runs the
 # tests for a profile, runs the commands in ${after_test} if set (to doctor the
 # profile), then runs the script with BASE=main from ${case_dir:-.} through env
-# with the extra args (VAR=value overrides, -u VAR unsets).
+# with the extra args (VAR=value overrides, -u VAR unsets). With ${nested} set,
+# the module lives in that folder of the repository, not at its root, and the
+# change, the tests and the script all run there.
 run_case() {
   local name="$1" min="$2" want_code="$3" want="$4" unwanted="$5" out code
   shift 5
-  rm -rf "${work}/repo" && mkdir -p "${work}/repo/sub" && cd "${work}/repo" || exit 1
+  local mod="${nested:-.}"
+  rm -rf "${work}/repo" && mkdir -p "${work}/repo/${mod}/sub" && cd "${work}/repo" || exit 1
   git init -q
+  cd "${mod}" || exit 1
   printf 'module example.com/m\n\ngo 1.22\n' >go.mod
   printf 'package sub\n\nfunc Old(x int) int {\n\treturn x + 1\n}\n' >sub/sub.go
   printf 'package sub\n\nimport "testing"\n\nfunc TestOld(t *testing.T) {\n\tif Old(1) != 2 {\n\t\tt.Fatal("Old")\n\t}\n}\n' >sub/sub_test.go
@@ -76,7 +80,19 @@ run_case "missing base fails" 80 1 "could not diff against main" "" <<<"git bran
 run_case "a multi-line error stays on the error line" 80 1 "could not diff against main%0Ax: " \
   $'\nx' BASE=$'main\nx' <<<":"
 run_case "missing profile fails" 80 1 "coverage profile nope.out is missing" "" PROFILE=nope.out <<<":"
-case_dir=sub run_case "running below the repository root fails" 80 1 "run this from the repository root" "" <<<":"
+case_dir=sub run_case "running outside the module root fails" 80 1 "run this from the module root" "" <<<":"
+
+# A module in a folder below the repository root: the diff is limited to that
+# folder, and the warnings and the summary name files from the repository root.
+nested=srv run_case "nested module: covered change passes" 80 0 "1 of 1 changed code lines are covered" "::warning" \
+  <<<"sed -i 's/x + 1/x + 2 - 1/' sub/sub.go"
+nested=srv run_case "nested module: half covered fails at 80" 80 1 "below the minimum of 80%" "" <<<"${two_funcs}"
+nested=srv run_case "nested module: warnings name the file from the repository root" 0 0 \
+  "::warning file=srv/sub/sub.go,line=" "" <<<"${two_funcs}"
+nested=srv run_case "nested module: summary names the file from the repository root" 0 0 '- `srv/sub/sub.go:1' "" <<<"${two_funcs}"
+nested=srv run_case "nested module: Go files outside the module don't count" 80 0 "no changed code lines" "" \
+  <<<"mkdir -p ../other/sub && printf 'package sub\n\nfunc Untested(x int) int {\n\treturn x\n}\n' >../other/sub/sub.go"
+nested=srv/deep run_case "module two folders down" 0 0 "::warning file=srv/deep/sub/sub.go,line=" "" <<<"${two_funcs}"
 
 # Profiles that are broken or are for another module fail, even with nothing
 # changed.

@@ -13,10 +13,12 @@
 #
 # BASE is the ref to compare with (the change is BASE...HEAD), PROFILE the
 # coverage profile from `go test -coverprofile`, MIN the minimum percentage.
-# Run it from the module root, which must be the repository root: go.mod is read
-# there and the diff's paths are relative to the repository root. A profile or
-# diff that can't be read, or a profile with nothing for this module, fails, so
-# a broken setup is never mistaken for a pass.
+# Run it from the module root, the folder that holds go.mod. That may be the
+# repository root or a folder below it: the diff is limited to the module's
+# folder and its paths are read relative to it, and the warnings name files
+# from the repository root. A profile or diff that can't be read, or a profile
+# with nothing for this module, fails, so a broken setup is never mistaken for
+# a pass.
 set -uo pipefail
 
 # esc <text>: escape a workflow-command message.
@@ -49,17 +51,18 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 # At most six decimals keep the exact comparison below within awk's integers.
 awk -v m="${min}" 'BEGIN { exit !(m ~ /^[0-9]+(\.[0-9]+)?$/ && length(m) - index(m ".", ".") <= 6 && m + 0 <= 100) }' ||
   fail "the minimum must be a percentage from 0 to 100 with at most six decimals, got '${min}'"
-if ! top="$(git rev-parse --show-toplevel 2>&1)"; then
-  fail "not in a git repository: ${top}"
+# The module's folder from the repository root: "" at the root, else "dir/".
+if ! prefix="$(git rev-parse --show-prefix 2>&1)"; then
+  fail "not in a git repository: ${prefix}"
 fi
-[[ "$(cd -- "${top}" && pwd -P)" == "$(pwd -P)" ]] ||
-  fail "run this from the repository root (${top}), where the module's go.mod must be; ran in $(pwd)"
+[[ -f go.mod ]] ||
+  fail "run this from the module root, the folder that holds go.mod; ran in $(pwd)"
 [[ -r "${profile}" ]] || fail "coverage profile ${profile} is missing or unreadable"
 module="$(awk '$1 == "module" { gsub(/"/, "", $2); print $2; exit }' go.mod 2>/dev/null)"
-[[ -n "${module}" ]] || fail "no module path in go.mod; the module must be at the repository root"
+[[ -n "${module}" ]] || fail "no module path in go.mod in $(pwd)"
 # Fixed prefixes and unquoted paths whatever the user's git config says.
 if ! diff="$(git -c core.quotePath=false -c diff.noprefix=false diff --no-color --no-ext-diff \
-  --no-renames --src-prefix=a/ --dst-prefix=b/ -U0 "${base}...HEAD" -- '*.go' ':!*_test.go' 2>&1)"; then
+  --no-renames --relative --src-prefix=a/ --dst-prefix=b/ -U0 "${base}...HEAD" -- '*.go' ':!*_test.go' 2>&1)"; then
   fail "could not diff against ${base}: ${diff}"
 fi
 
@@ -181,14 +184,14 @@ ranges="$(awk -F '\t' '$1 == "uncovered" { print substr($0, length($1) + 2) }' <
     echo "Not covered:"
     echo
     while IFS=$'\t' read -r a b f; do
-      if ((a == b)); then echo "- \`${f}:${a}\`"; else echo "- \`${f}:${a}-${b}\`"; fi
+      if ((a == b)); then echo "- \`${prefix}${f}:${a}\`"; else echo "- \`${prefix}${f}:${a}-${b}\`"; fi
     done <<<"${ranges}"
   fi
 } >>"${summary}"
 
 if [[ -n "${ranges}" ]]; then
   while IFS=$'\t' read -r a b f; do
-    echo "::warning file=$(escprop "${f}"),line=${a},endLine=${b},title=diff coverage::changed lines not covered by tests"
+    echo "::warning file=$(escprop "${prefix}${f}"),line=${a},endLine=${b},title=diff coverage::changed lines not covered by tests"
   done <<<"${ranges}"
 fi
 

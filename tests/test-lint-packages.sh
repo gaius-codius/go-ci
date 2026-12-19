@@ -68,6 +68,31 @@ run_case "non-Go and missing files are skipped" $'fmt pkg/a.go\nrun ./pkg' pkg/n
 run_case "nothing to lint" "" pkg/notes.txt pkg/gone.go
 run_case "no arguments" ""
 
+# A module in a folder below the repository root, with its own copy of the
+# script in scripts/: paths still come relative to the repository root, the
+# linter runs in the module with paths relative to it, and files outside the
+# module are skipped.
+mkdir -p "${repo}/srv/scripts" "${repo}/srv/api" &&
+  touch "${repo}/srv/go.mod" "${repo}/srv/main.go" "${repo}/srv/api/h.go" &&
+  cp "${script}" "${repo}/srv/scripts/lint-packages.sh"
+root_script="${script}"
+script="${repo}/srv/scripts/lint-packages.sh"
+cat >"${work}/bin/golangci-lint" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s: %s\n' "${PWD##*/}" "$*" >>"${FAKE_LOG}"
+FAKE
+run_case "nested module: paths are made relative to the module" $'srv: fmt api/h.go main.go\nsrv: run ./. ./api' srv/api/h.go srv/main.go
+run_case "nested module: files outside the module are skipped" $'srv: fmt api/h.go\nsrv: run ./api' pkg/a.go main.go srv/api/h.go
+run_case "nested module: absolute paths" $'srv: fmt main.go\nsrv: run ./.' "${repo}/srv/main.go"
+run_case "nested module: nothing inside the module" "" pkg/a.go main.go
+# A folder whose name starts with the module's is not the module.
+mkdir -p "${repo}/srv2" && touch "${repo}/srv2/x.go"
+run_case "nested module: a sibling sharing the prefix is skipped" "" srv2/x.go
+# The shared copy with LINT_PACKAGES_ROOT, and with no go.mod beside it.
+script="${root_script}"
+LINT_PACKAGES_ROOT="${repo}/srv" run_case "LINT_PACKAGES_ROOT names the module" $'srv: fmt main.go\nsrv: run ./.' srv/main.go
+run_case "a copy with no go.mod above it uses the repository root" $'repo: fmt pkg/a.go\nrepo: run ./pkg' pkg/a.go
+
 if [[ ${failures} -ne 0 ]]; then
   echo "${failures} case(s) failed"
   exit 1

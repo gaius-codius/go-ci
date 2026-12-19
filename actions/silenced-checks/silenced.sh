@@ -8,7 +8,10 @@
 # status is always 0, and a diff that can't be made is a warning, never "none".
 #
 # BASE is the ref to compare with (the change is BASE...HEAD); ALLOWLIST is the
-# allowlist path relative to the repository root (a leading "./" is ignored).
+# allowlist path relative to the module root (a leading "./" is ignored). Run
+# it from the module root, the repository root or a folder below it: only
+# changes in that folder are read, and the warnings name files from the
+# repository root.
 set -uo pipefail
 
 if [[ -z "${BASE:-}" ]]; then
@@ -19,6 +22,8 @@ base="${BASE}"
 allowlist="${ALLOWLIST:-scripts/govulncheck-allow.txt}"
 while [[ "${allowlist}" == ./* ]]; do allowlist="${allowlist#./}"; done
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+# The module's folder from the repository root: "" at the root, else "dir/".
+prefix="$(git rev-parse --show-prefix 2>/dev/null)" || prefix=""
 
 # esc <text>: escape a workflow-command message.
 esc() {
@@ -46,7 +51,7 @@ code() {
 }
 
 # Fixed prefixes and unquoted non-ASCII names, whatever the user's git config.
-if ! diff="$(git -c core.quotePath=false -c diff.noprefix=false diff --no-color --no-ext-diff --no-renames \
+if ! diff="$(git -c core.quotePath=false -c diff.noprefix=false diff --no-color --no-ext-diff --no-renames --relative \
   --src-prefix=a/ --dst-prefix=b/ -U0 "${base}...HEAD" -- 2>&1)"; then
   echo "::warning title=silenced checks::could not diff against ${base}, so the change was not checked for silenced checks: $(esc "${diff}")"
   exit 0
@@ -154,6 +159,7 @@ fi
   echo "|---|---|---|"
 } >>"${summary}"
 while IFS=$'\037' read -r -d $'\036' path line what text; do
+  path="${prefix}${path}"
   echo "::warning file=$(escprop "${path}"),line=${line},title=silenced check::$(esc "${what}${text:+: ${text}}")"
   printf '| %s | %s | %s |\n' "$(code "${path}:${line}")" "${what//|/\\|}" "$(code "${text}")" >>"${summary}"
 done < <(printf '%s' "${findings}")
